@@ -7,7 +7,7 @@ echo  Building GameLibrary.exe
 echo ============================================
 
 echo Installing dependencies...
-python -m pip install --upgrade pillow pyinstaller
+python -m pip install --upgrade customtkinter pillow pyinstaller
 if errorlevel 1 goto :error
 
 echo.
@@ -16,6 +16,8 @@ pyinstaller --noconfirm --onefile --windowed ^
   --name "GameLibrary" ^
   --icon "src\assets\gamelibrary.ico" ^
   --add-data "src\assets\gamelibrary.ico;." ^
+  --add-data "src\assets\gamelibrary.png;." ^
+  --collect-all customtkinter ^
   --distpath "release" ^
   --workpath "build" ^
   "src\app.py"
