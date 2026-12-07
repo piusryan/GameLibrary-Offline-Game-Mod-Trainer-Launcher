@@ -96,8 +96,8 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__(fg_color=BG)
         self.title("Game Library")
-        self.geometry("1460x900")
-        self.minsize(1180, 720)
+        self.geometry("1280x760")
+        self.minsize(980, 640)
         self.configure(fg_color=BG)
 
         self.db = load_db()
@@ -136,6 +136,7 @@ class App(ctk.CTk):
 
         self._apply_custom_titlebar()
         self._build_ui()
+        self._bind_resize()
         self.after(60, self._fade_in)
         self.after(15000, self._auto_scan)
 
@@ -192,13 +193,13 @@ class App(ctk.CTk):
             pass
 
     def _build_titlebar(self):
-        bar = ctk.CTkFrame(self, height=44, corner_radius=0, fg_color="#0b1016", border_width=0)
+        bar = ctk.CTkFrame(self, height=58, corner_radius=0, fg_color="#0b1016", border_width=0)
         bar.grid(row=0, column=0, sticky="ew")
         bar.grid_propagate(False)
         bar.grid_columnconfigure(2, weight=1)
         self._titlebar = bar
 
-        self._tb_glow = tk.Canvas(bar, width=260, height=44, bg="#0b1016", highlightthickness=0, bd=0)
+        self._tb_glow = tk.Canvas(bar, width=280, height=58, bg="#0b1016", highlightthickness=0, bd=0)
         self._tb_glow.grid(row=0, column=0, sticky="w")
         self._draw_titlebar_glow()
         left = ctk.CTkFrame(bar, fg_color="transparent")
@@ -283,12 +284,19 @@ class App(ctk.CTk):
         return btn
 
     def _start_move(self, event):
-        if self._maximized:
+        if self._maximized or self._resize_dir:
             return
+        try:
+            x = event.x_root - self.winfo_rootx()
+            y = event.y_root - self.winfo_rooty()
+            if self._edge_dir(x, y):
+                return
+        except Exception:
+            pass
         self._drag_offset = (event.x_root - self.winfo_x(), event.y_root - self.winfo_y())
 
     def _on_move(self, event):
-        if self._maximized:
+        if self._maximized or self._resize_dir:
             return
         x = event.x_root - self._drag_offset[0]
         y = event.y_root - self._drag_offset[1]
@@ -326,6 +334,93 @@ class App(ctk.CTk):
 
     def _close_app(self):
         self.destroy()
+
+    # --------------------------------------------------------------- resizing
+    def _bind_resize(self):
+        self._resize_margin = 10
+        self._resize_dir = None
+        self._resize_start = None
+        for seq, fn in (("<Motion>", self._on_resize_motion), ("<ButtonPress-1>", self._start_resize),
+                        ("<B1-Motion>", self._do_resize), ("<ButtonRelease-1>", self._stop_resize)):
+            self.bind_all(seq, fn, add="+")
+
+    def _edge_dir(self, x, y):
+        if self._maximized:
+            return None
+        w, h, m = self.winfo_width(), self.winfo_height(), self._resize_margin
+        left, right = x <= m, x >= w - m
+        top, bottom = y <= m, y >= h - m
+        if top and left: return "nw"
+        if top and right: return "ne"
+        if bottom and left: return "sw"
+        if bottom and right: return "se"
+        if left: return "w"
+        if right: return "e"
+        if top: return "n"
+        if bottom: return "s"
+        return None
+
+    def _cursor_for(self, d):
+        return {
+            "n": "size_ns", "s": "size_ns", "e": "size_we", "w": "size_we",
+            "nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw",
+        }.get(d, "")
+
+    def _on_resize_motion(self, event):
+        if self._resize_dir:
+            return
+        if event.widget is None:
+            return
+        try:
+            x = event.x_root - self.winfo_rootx()
+            y = event.y_root - self.winfo_rooty()
+        except Exception:
+            return
+        inside = (0 <= x <= self.winfo_width() and 0 <= y <= self.winfo_height())
+        if not inside:
+            self.configure(cursor="")
+            return
+        d = self._edge_dir(x, y)
+        self.configure(cursor=self._cursor_for(d) if d else "")
+
+    def _start_resize(self, event):
+        try:
+            x = event.x_root - self.winfo_rootx()
+            y = event.y_root - self.winfo_rooty()
+        except Exception:
+            return
+        d = self._edge_dir(x, y)
+        if not d:
+            return
+        self._resize_dir = d
+        self._resize_start = (event.x_root, event.y_root, self.winfo_x(), self.winfo_y(),
+                              self.winfo_width(), self.winfo_height())
+
+    def _do_resize(self, event):
+        if not self._resize_dir or not self._resize_start:
+            return
+        sx, sy, ox, oy, ow, oh = self._resize_start
+        dx, dy = event.x_root - sx, event.y_root - sy
+        x, y, w, h = ox, oy, ow, oh
+        d = self._resize_dir
+        minw, minh = 1180, 720
+        if "e" in d:
+            w = max(minw, ow + dx)
+        if "s" in d:
+            h = max(minh, oh + dy)
+        if "w" in d:
+            nw = max(minw, ow - dx)
+            x = ox + (ow - nw)
+            w = nw
+        if "n" in d:
+            nh = max(minh, oh - dy)
+            y = oy + (oh - nh)
+            h = nh
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _stop_resize(self, _event):
+        self._resize_dir = None
+        self._resize_start = None
 
     # ------------------------------------------------------------- wallpaper
     def _pick_wallpaper(self):
