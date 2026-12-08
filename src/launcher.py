@@ -307,7 +307,15 @@ def launch_path(path_str):
     if not p.exists():
         return False, "Path not found"
     try:
-        os.startfile(str(p))  # Windows
+        if os.name == "nt":
+            # Use the file's own folder as CWD (important for many games/mod loaders).
+            cwd = str(p.parent if p.is_file() else p)
+            if p.is_file() and p.suffix.lower() == ".exe":
+                subprocess.Popen([str(p)], cwd=cwd, close_fds=True)
+            else:
+                os.startfile(str(p))
+        else:
+            subprocess.Popen(["xdg-open", str(p)])
         return True, "Launched"
     except Exception as e:
         return False, str(e)

@@ -1,0 +1,25 @@
+08/12/2026 13:21:45.890 Log started.
+08/12/2026 13:21:45.891 Unprotecting memory region '.text': 0x00001000 (size: 0x00456000)
+08/12/2026 13:21:45.891 Unprotecting memory region '.rdata': 0x00458000 (size: 0x0004C000)
+08/12/2026 13:21:45.891 Unprotecting memory region '.text': 0x008B1000 (size: 0x0064A000)
+08/12/2026 13:21:45.891 Unloading plugins...
+08/12/2026 13:21:45.891 Started on game of version: SA 1.0 us
+08/12/2026 13:21:45.891 Injecting MenuStatusNotifier...
+08/12/2026 13:21:45.891 Replacing call: 0x0057B9FD
+08/12/2026 13:21:45.891 Injecting DmaFix...
+08/12/2026 13:21:45.891 Replacing call: 0x0053E981
+08/12/2026 13:21:45.891 Injecting TextManager...
+08/12/2026 13:21:45.891 Injecting function at: 0x006A0050
+08/12/2026 13:21:45.892 Injecting SoundSystem...
+08/12/2026 13:21:45.892 Replacing call: 0x007487A8
+08/12/2026 13:21:45.892 Injecting CustomOpcodeSystem...
+08/12/2026 13:21:45.892 Injecting ScriptEngine...
+08/12/2026 13:21:45.892 Replacing call: 0x0046A21B
+08/12/2026 13:21:45.892 Replacing call: 0x0058D552
+08/12/2026 13:21:45.892 Replacing call: 0x0058FCE4
+08/12/2026 13:21:45.892 Replacing call: 0x0053BDD7
+08/12/2026 13:21:45.892 Replacing call: 0x005BA340
+08/12/2026 13:21:45.892 Replacing call: 0x005D4FD7
+08/12/2026 13:21:45.892 Replacing call: 0x005D18F0
+08/12/2026 13:21:45.892 Replacing call: 0x005D14D5
+08/12/2026 13:21:45.892 Injecting function at: 0x004667DB
