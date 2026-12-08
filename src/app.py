@@ -274,13 +274,13 @@ class App(ctk.CTk):
 
     def _title_btn(self, parent, text, command, hover=CARD2, hover_fg=TEXT):
         btn = ctk.CTkButton(
-            parent, text=text, width=42, height=30, corner_radius=8,
-            fg_color="transparent", hover_color=hover, text_color=MUTED,
-            font=F(14, "bold"), command=command,
+            parent, text=text, width=54, height=40, corner_radius=10,
+            fg_color="#141b24", hover_color=hover, text_color=MUTED,
+            font=F(17, "bold"), command=command,
         )
         btn._hover_fg = hover_fg
-        btn.bind("<Enter>", lambda _e: btn.configure(text_color=hover_fg))
-        btn.bind("<Leave>", lambda _e: btn.configure(text_color=MUTED))
+        btn.bind("<Enter>", lambda _e: btn.configure(text_color=hover_fg, fg_color=hover))
+        btn.bind("<Leave>", lambda _e: btn.configure(text_color=MUTED, fg_color="#141b24"))
         return btn
 
     def _start_move(self, event):
@@ -907,10 +907,17 @@ class App(ctk.CTk):
         self.toast(f"Scan complete  ·  +{len(new_g)} games, +{len(new_t)} mods")
 
     # -------------------------------------------------------------- actions
-    def launch(self, path):
+    def launch(self, path, close_after=False):
+        if not path:
+            self.toast("Nothing to launch", error=True)
+            return
         ok, msg = launch_path(path)
         if not ok:
             self.toast("Launch failed: " + msg, error=True)
+            return
+        if close_after:
+            # close the launcher after a successful game/mod launch to avoid idle memory use
+            self.after(250, self._close_app)
 
     def set_exe(self, gid):
         f = filedialog.askopenfilename(
@@ -1266,7 +1273,7 @@ class App(ctk.CTk):
 
         def launch_card(_e):
             if g.get("exe"):
-                self.launch(g["exe"])
+                self.launch(g["exe"], close_after=True)
             else:
                 self.set_exe(g.get("id"))
 
@@ -1299,7 +1306,7 @@ class App(ctk.CTk):
             text_color=ACCENT_INK if has_exe else TEXT,
             border_width=0 if has_exe else 1, border_color=LINE2,
             font=F(11, "bold"),
-            command=(lambda: self.launch(g["exe"])) if has_exe else (lambda: self.set_exe(g.get("id"))),
+            command=(lambda: self.launch(g["exe"], close_after=True)) if has_exe else (lambda: self.set_exe(g.get("id"))),
         )
         play.pack(side="left", fill="x", expand=True)
 
@@ -1325,7 +1332,7 @@ class App(ctk.CTk):
             self, tearoff=0, bg=CARD2, fg=TEXT, activebackground=ACCENT_SOFT,
             activeforeground=TEXT, bd=0, relief="flat", font=(BODY, 10),
         )
-        m.add_command(label="   Play", command=lambda: self.launch(g.get("exe", "")))
+        m.add_command(label="   Play", command=lambda: self.launch(g.get("exe", ""), close_after=True))
         base = Path(g.get("path", ""))
         folder = base.parent if base.is_file() else base
         m.add_command(label="   Open Folder", command=lambda: self.launch(str(folder)))
@@ -1416,7 +1423,7 @@ class App(ctk.CTk):
             fg_color=ACCENT if isexe else CARD3,
             hover_color=ACCENT_HI if isexe else LINE2,
             text_color=ACCENT_INK if isexe else TEXT, font=F(10, "bold"),
-            command=lambda p=(t.get("exe") or t.get("path")): self.launch(p),
+            command=lambda p=(t.get("exe") or t.get("path")), c=isexe: self.launch(p, close_after=c),
         ).pack(side="left", padx=(0, 6))
         if not isdir:
             ctk.CTkButton(
