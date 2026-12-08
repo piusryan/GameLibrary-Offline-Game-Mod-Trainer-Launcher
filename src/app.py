@@ -117,10 +117,12 @@ class App(ctk.CTk):
         self._pulse = 0.3
         self._pulse_dir = 1
         self._scanning = False
-        self._last_cols = 0
+        self._last_cols = None
         self._maximized = False
         self._normal_geo = None
         self._drag_offset = (0, 0)
+        self._wallpaper_cache = None  # cache wallpaper to avoid recomputing
+        self._wallpaper_cache_time = 0
 
         try:
             here = ASSETS
@@ -161,7 +163,8 @@ class App(ctk.CTk):
         self._build_sidebar()
         self._build_topbar()
         self._build_content()
-        self.render_content()
+        # let geometry settle before first render to avoid cropped initial layout
+        self.after(50, self._initial_layout_fix)
 
     # ------------------------------------------------------------ title bar
     def _apply_custom_titlebar(self):
@@ -169,8 +172,72 @@ class App(ctk.CTk):
             self.overrideredirect(True)
         except Exception:
             return
-        self._taskbar_fixed = False
-        self.bind("<Map>", lambda _e: self._sync_taskbar())
+
+    def _initial_layout_fix(self):
+        # Fix initial overrideredirect/canvas geometry glitch: force a real layout pass, then render.
+        if not self.winfo_exists():
+            return
+        try:
+            self.update_idletasks()
+            w, h = self.winfo_width(), self.winfo_height()
+            self.geometry(f"{w+1}x{h+1}")
+            self.update_idletasks()
+            self.geometry(f"{w}x{h}")
+            self.update_idletasks()
+            self._force_initial_render(tries=12)
+        except Exception:
+            pass
+
+    def _force_initial_render(self, tries=8):
+        if not self.winfo_exists() or not hasattr(self, "scroll"):
+            return
+        self.update_idletasks()
+        sw = self.scroll.winfo_width()
+        if sw < 120 and tries > 0:
+            self.after(80, lambda: self._force_initial_render(tries - 1))
+            return
+        self._last_cols = None
+        self.render_content(animate=False)
+
+    def _on_root_configure(self, event=None):
+        if event is not None and getattr(event, "widget", None) not in (self, None):
+            return
+        if not hasattr(self, "scroll") or not self.winfo_exists():
+            return
+        size = (self.winfo_width(), self.winfo_height())
+        if size == getattr(self, "_last_size", (0, 0)):
+            return
+        self._last_size = size
+        if hasattr(self, "_root_cfg_job") and self._root_cfg_job:
+            try:
+                self.after_cancel(self._root_cfg_job)
+            except Exception:
+                pass
+        self._root_cfg_job = self.after(150, self._render_content_safe)
+
+    def _reflow_layout(self):
+        if not self.winfo_exists() or not hasattr(self, "scroll"):
+            return
+        try:
+            self.update_idletasks()
+            # force a clean layout pass after initial map
+            self._last_cols = None
+            self.render_content(animate=False)
+        except Exception:
+            pass
+
+    def _render_content_safe(self):
+        self._grid_job = None
+        if not self.winfo_exists() or not hasattr(self, "scroll"):
+            return
+        cols = self._calc_cols()
+        if cols == self._last_cols and self.scroll.winfo_children():
+            try:
+                self.scroll._parent_canvas.configure(scrollregion=self.scroll._parent_canvas.bbox("all"))
+            except Exception:
+                pass
+            return
+        self.render_content(animate=False)
 
     def _sync_taskbar(self):
         # keep the app visible in the Windows taskbar while overrideredirect is active
@@ -183,23 +250,27 @@ class App(ctk.CTk):
             WS_EX_TOOLWINDOW = 0x00000080
             hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
             style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            style = style & ~WS_EX_TOOLWINDOW
-            style = style | WS_EX_APPWINDOW
+            style = (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
             ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+            # apply style without withdraw/deiconify flicker
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            SWP_FRAMECHANGED = 0x0020
+            ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED)
             self._taskbar_fixed = True
-            self.withdraw()
-            self.after(10, self.deiconify)
         except Exception:
             pass
 
     def _build_titlebar(self):
-        bar = ctk.CTkFrame(self, height=58, corner_radius=0, fg_color="#0b1016", border_width=0)
+        bar = ctk.CTkFrame(self, height=58, corner_radius=0, fg_color="#1a1d2e", border_width=0)
         bar.grid(row=0, column=0, sticky="ew")
         bar.grid_propagate(False)
         bar.grid_columnconfigure(2, weight=1)
         self._titlebar = bar
 
-        self._tb_glow = tk.Canvas(bar, width=280, height=58, bg="#0b1016", highlightthickness=0, bd=0)
+        self._tb_glow = tk.Canvas(bar, width=280, height=58, bg="#1a1d2e", highlightthickness=0, bd=0)
         self._tb_glow.grid(row=0, column=0, sticky="w")
         self._draw_titlebar_glow()
         left = ctk.CTkFrame(bar, fg_color="transparent")
@@ -430,6 +501,11 @@ class App(ctk.CTk):
         return None
 
     def _wallpaper_img(self, w, h, blur=1.4, bright=0.4, contrast=1.15, sat=1.05):
+        # return cached wallpaper if size matches (wallpaper changes rarely)
+        cw, ch = int(w), int(h)
+        cache_key = (cw, ch, blur, bright, contrast, sat)
+        if self._wallpaper_cache and cache_key in self._wallpaper_cache:
+            return self._wallpaper_cache[cache_key]
         wp = self._pick_wallpaper()
         if wp and wp.exists():
             img = Image.open(wp).convert("RGB")
@@ -445,8 +521,17 @@ class App(ctk.CTk):
             img = ImageEnhance.Brightness(img).enhance(bright)
             img = ImageEnhance.Contrast(img).enhance(contrast)
             img = ImageEnhance.Color(img).enhance(sat)
-            return img
-        return _gradient(w, h, (10, 20, 16), (8, 12, 18), horizontal=True)
+        else:
+            img = _gradient(w, h, (10, 20, 16), (8, 12, 18), horizontal=True)
+        if not hasattr(self, "_wallpaper_cache"):
+            self._wallpaper_cache = {}
+        self._wallpaper_cache[cache_key] = img
+        # keep cache size manageable - remove entries older than 5 different sizes
+        if len(self._wallpaper_cache) > 10:
+            # remove first entry
+            first_key = next(iter(self._wallpaper_cache))
+            del self._wallpaper_cache[first_key]
+        return img
 
     # -------------------------------------------------------------- sidebar
     def _build_sidebar(self):
@@ -776,26 +861,69 @@ class App(ctk.CTk):
             scrollbar_button_hover_color=LINE2,
         )
         self.scroll.pack(fill="both", expand=True, padx=18, pady=(0, 16))
-        self.scroll.bind("<Configure>", self._on_scroll_configure)
+        # keep CTk's own scrollregion handler; add ours for responsive column reflow
+        self.scroll.bind("<Configure>", self._on_scroll_configure, add="+")
 
         self.toast_lbl = ctk.CTkLabel(
             self.main, text="", fg_color=ACCENT_SOFT, text_color="#c9f7c4",
             corner_radius=10, font=F(11, "bold"), padx=18, pady=9,
         )
 
-    def _on_scroll_configure(self, _e):
+    def _bind_scroll_wheel(self):
+        # make wheel scrolling reliable on Windows when cursor is over content/cards
+        def on_wheel(event):
+            try:
+                canvas = self.scroll._parent_canvas
+                if canvas.winfo_height() >= canvas.bbox("all")[3]:
+                    return
+                delta = int(-1 * (event.delta / 120))
+                if delta == 0:
+                    delta = -1 if event.delta > 0 else 1
+                canvas.yview_scroll(delta, "units")
+            except Exception:
+                pass
+
+        def bind_all(_e=None):
+            self.bind_all("<MouseWheel>", on_wheel, add="+")
+
+        def unbind_all(_e=None):
+            try:
+                self.unbind_all("<MouseWheel>")
+            except Exception:
+                pass
+
+        for w in (self.scroll, self.scroll._parent_canvas):
+            w.bind("<Enter>", bind_all, add="+")
+            w.bind("<Leave>", unbind_all, add="+")
+
+    def _on_scroll_configure(self, _e=None):
+        if not hasattr(self, "scroll"):
+            return
+        try:
+            self.scroll._parent_canvas.configure(scrollregion=self.scroll._parent_canvas.bbox("all"))
+        except Exception:
+            pass
         cols = self._calc_cols()
-        if cols != self._last_cols:
-            self._last_cols = cols
-            if hasattr(self, "_grid_job") and self._grid_job:
-                try:
-                    self.after_cancel(self._grid_job)
-                except Exception:
-                    pass
-            self._grid_job = self.after(120, self.render_content)
+        if cols == self._last_cols:
+            return
+        try:
+            sw = self.scroll.winfo_width()
+        except Exception:
+            sw = 0
+        if sw < 120 and self._last_cols is not None:
+            return
+        self._last_cols = cols
+        if hasattr(self, "_grid_job") and self._grid_job:
+            try:
+                self.after_cancel(self._grid_job)
+            except Exception:
+                pass
+        self._grid_job = self.after(120, self._render_content_safe)
 
     def _calc_cols(self):
-        w = self.scroll.winfo_width() or 1000
+        w = self.scroll.winfo_width()
+        if w < 120:
+            w = max(700, self.winfo_width() - 360)
         return max(1, (w - 12) // (COVER_W + CARD_GAP + 20))
 
     def toast(self, msg, error=False):
@@ -1060,16 +1188,16 @@ class App(ctk.CTk):
     def _show_add_menu(self):
         m = tk.Menu(
             self, tearoff=0, bg=CARD2, fg=TEXT, activebackground=ACCENT_SOFT,
-            activeforeground=TEXT, bd=0, relief="flat", font=(BODY, 10),
+            activeforeground=TEXT, bd=0, relief="flat", font=(BODY, 9),
         )
-        m.add_command(label="   Add Game Folder", command=self.add_game)
+        m.add_command(label="   Add Game", command=self.add_game)
         m.add_separator()
-        m.add_command(label="   Add Mod / Cheat / Trainer File", command=self.add_trainer)
-        m.add_command(label="   Add Mod / Tool Folder", command=self.add_mod_folder)
+        m.add_command(label="   Add Mod/Cheat", command=self.add_trainer)
+        m.add_command(label="   Add Tool Folder", command=self.add_mod_folder)
         try:
             x = self.add_btn.winfo_rootx()
-            y = self.add_btn.winfo_rooty() + self.add_btn.winfo_height() + 6
-            m.tk_popup(x, y)
+            y = self.add_btn.winfo_rooty() + self.add_btn.winfo_height() + 4
+            m.tk_popup(x, y, tearoff=False)
         finally:
             m.grab_release()
 
@@ -1113,6 +1241,11 @@ class App(ctk.CTk):
             self._render_empty()
 
         self._update_stats(animate)
+        try:
+            self.scroll.update_idletasks()
+            self.scroll._parent_canvas.configure(scrollregion=self.scroll._parent_canvas.bbox("all"))
+        except Exception:
+            pass
 
     # -------------------------------------------------------------- filters UI
     def _render_filters(self, trainers):
@@ -1183,6 +1316,7 @@ class App(ctk.CTk):
         return img
 
     def _load_cover(self, path, w, h, name=""):
+        # use a size-inclusive key; cache per (path, width, height) to avoid re-resizing
         key = (path or "", w, h, name)
         if key in self._img_cache:
             return self._img_cache[key]
@@ -1330,21 +1464,21 @@ class App(ctk.CTk):
     def _open_game_menu(self, event, g, card):
         m = tk.Menu(
             self, tearoff=0, bg=CARD2, fg=TEXT, activebackground=ACCENT_SOFT,
-            activeforeground=TEXT, bd=0, relief="flat", font=(BODY, 10),
+            activeforeground=TEXT, bd=0, relief="flat", font=(BODY, 9),
         )
-        m.add_command(label="   Play", command=lambda: self.launch(g.get("exe", ""), close_after=True))
+        m.add_command(label="▶ Play", command=lambda: self.launch(g.get("exe", ""), close_after=True))
         base = Path(g.get("path", ""))
         folder = base.parent if base.is_file() else base
-        m.add_command(label="   Open Folder", command=lambda: self.launch(str(folder)))
+        m.add_command(label="📁 Open Folder", command=lambda: self.launch(str(folder)))
         m.add_separator()
-        m.add_command(label="   Set Launch EXE", command=lambda: self.set_exe(g.get("id")))
-        m.add_command(label="   Set Cover Image", command=lambda: self.set_cover(g.get("id")))
+        m.add_command(label="🔧 Set EXE", command=lambda: self.set_exe(g.get("id")))
+        m.add_command(label="🖼️ Set Cover", command=lambda: self.set_cover(g.get("id")))
         m.add_separator()
-        m.add_command(label="   Rename", command=lambda: self.rename_item("game", g.get("id"), g.get("name", "")))
-        m.add_command(label="   Remove from Library", foreground=DANGER,
+        m.add_command(label="✏️ Rename", command=lambda: self.rename_item("game", g.get("id"), g.get("name", "")))
+        m.add_command(label="❌ Remove", foreground=DANGER,
                       command=lambda: self.remove_item("game", g.get("id")))
         try:
-            m.tk_popup(event.x_root, event.y_root)
+            m.tk_popup(event.x_root, event.y_root, tearoff=False)
         finally:
             m.grab_release()
 
@@ -1459,8 +1593,23 @@ class App(ctk.CTk):
 
 
 def main():
-    app = App()
-    app.run()
+    try:
+        app = App()
+        app.run()
+    except Exception:
+        import traceback, datetime
+        log = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent / "gamelib_crash.log"
+        try:
+            log.write_text(
+                f"[{datetime.datetime.now()}]\n" + traceback.format_exc(),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+        try:
+            messagebox.showerror("Game Library Error", traceback.format_exc())
+        except Exception:
+            traceback.print_exc()
 
 
 if __name__ == "__main__":
